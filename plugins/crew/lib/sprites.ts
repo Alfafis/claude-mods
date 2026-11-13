@@ -85,10 +85,10 @@ export function pack(grid: Grid): Sprite {
 
 // One frame of an agent's crab. While it runs the crab dances its outfit's routine, `ms` into it;
 // once over it stands still, tinted by how it ended.
-function gridOf(type: string, mood: Mood, ms: number): Grid {
+function gridOf(type: string, mood: Mood, ms: number, k = K): Grid {
   const costume = costumeFor(type)
   const pose = mood === 'run' ? poseAt(costume, ms) : {}
-  const grid = shrink(frame(costume, pose, X0, Y0, W, H), W, H, K)
+  const grid = shrink(frame(costume, pose, X0, Y0, W, H), W, H, k)
   if (mood !== 'run') grid.px = grid.px.map(c => (c === undefined ? undefined : tint(c, mood)))
   return grid
 }
@@ -97,15 +97,26 @@ export function sprite(type: string, mood: Mood, ms: number): Sprite {
   return pack(gridOf(type, mood, ms))
 }
 
+// The small crab of the band: the same frame at twice the shrink, seven cells by three rows.
+const K_MINI = 5
+export const MINI_COLUMNS = Math.floor(W / K_MINI)
+export const MINI_ROWS = Math.floor(H / K_MINI / 2)
+
+export function miniSprite(type: string, mood: Mood, ms: number): Sprite {
+  return pack(gridOf(type, mood, ms, K_MINI))
+}
+
 // Pixels per grid pixel in the vector form: the surfaces that draw Svg have no cell to size it by.
 export const SVG_SCALE = 3
 
 export const SVG_WIDTH = Math.floor(W / K) * SVG_SCALE
 export const SVG_HEIGHT = Math.floor(H / K) * SVG_SCALE
+export const MINI_SVG_WIDTH = Math.floor(W / K_MINI) * SVG_SCALE
+export const MINI_SVG_HEIGHT = Math.floor(H / K_MINI) * SVG_SCALE
 
 // The same frame as an SVG document, one rect per horizontal run of one colour.
-export function svgSprite(type: string, mood: Mood, ms: number): string {
-  const grid = gridOf(type, mood, ms)
+export function svgSprite(type: string, mood: Mood, ms: number, k = K): string {
+  const grid = gridOf(type, mood, ms, k)
   const rects: string[] = []
   for (let y = 0; y < grid.h; y++) {
     let x = 0

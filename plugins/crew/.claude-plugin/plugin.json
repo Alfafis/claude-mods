@@ -1,7 +1,7 @@
 {
   "name": "crew",
   "version": "0.6.0",
-  "description": "Subagent view for Claude Code: a one-line-per-agent band above the prompt that shows only while subagents run, or a pane with one card per agent, a pixel-art mascot, model, effort, context and time",
+  "description": "Subagent view for Claude Code: a compact band above the prompt that shows only while subagents run (a small crab, role, what it is doing and context per agent), or a pane with one full card per agent",
   "types": "./types/index.d.ts",
   "author": {
     "name": "Alfafis"
@@ -18,10 +18,20 @@
         "pane"
       ]
     },
+    "bandStyle": {
+      "type": "string",
+      "title": "Band style",
+      "description": "Band layout. strip: cards side by side, three rows tall however many agents run, each with a small crab, its role, what it is doing and its context. line: one text line per agent.",
+      "default": "strip",
+      "options": [
+        "strip",
+        "line"
+      ]
+    },
     "bandRows": {
       "type": "number",
-      "title": "Most band lines",
-      "description": "Band layout: how many running agents get a line; the rest show as '+N more'.",
+      "title": "Most band agents",
+      "description": "Band layout: how many running agents show; the rest count as '+N'. In the strip the width also limits it (a card needs about 30 columns).",
       "default": 4,
       "min": 1,
       "max": 10

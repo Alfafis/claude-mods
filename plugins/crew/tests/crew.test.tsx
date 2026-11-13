@@ -5,7 +5,7 @@ import { bar, ctxPercent, ended, fmtTime, fmtTokens, plural, stepped, trim } fro
 import { frame, poseAt, shrink } from '../lib/dance'
 import { UNSAFE, costOf, describeCall, fmtCost, hasTokens, meter, parsePrices, priceFor, redact, resultLine, roleColor, roleLabel, shortModel, stepCost } from '../lib/describe'
 import { layout } from '../lib/tree'
-import { COLUMNS, ROWS, costumeFor, sprite, svgSprite } from '../lib/sprites'
+import { COLUMNS, MINI_COLUMNS, MINI_ROWS, ROWS, costumeFor, miniSprite, sprite, svgSprite } from '../lib/sprites'
 import type { Card } from '../types'
 
 const PANE = {
@@ -868,7 +868,7 @@ test('the band shows nothing while no subagent runs', async ($, on) => {
   }
 })
 
-test('a running subagent gets one line with its role, title, time, context and what it does', async ($, on) => {
+test('a running subagent gets one line with its role, title, time, context and what it does', { options: { bandStyle: 'line' } }, async ($, on) => {
   const opened: string[] = []
   world(on, opened)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
@@ -913,7 +913,7 @@ test('only running agents show; one that ended stays out while another works', a
   await ui.unmount()
 })
 
-test('bandRows cuts at the limit and counts the rest', async ($, on) => {
+test('bandRows cuts at the limit and counts the rest', { options: { bandStyle: 'line' } }, async ($, on) => {
   world(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   for (let i = 0; i < 6; i++) await $.agent.spawn({ prompt: 'x', description: `Job ${i}`, subagentType: 'Explore' })
@@ -925,7 +925,7 @@ test('bandRows cuts at the limit and counts the rest', async ($, on) => {
   await ui.unmount()
 })
 
-test('bandRows is configurable', { options: { bandRows: 1 } }, async ($, on) => {
+test('bandRows is configurable', { options: { bandStyle: 'line', bandRows: 1 } }, async ($, on) => {
   world(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await $.agent.spawn({ prompt: 'x', description: 'A', subagentType: 'Plan' })
@@ -965,7 +965,7 @@ test('in the band layout /crew still opens the pane by hand', async ($, on) => {
   expect(opened).toEqual(['crew'])
 })
 
-test('the band clock moves with no pane mounted', async ($, on) => {
+test('the band clock moves with no pane mounted', { options: { bandStyle: 'line' } }, async ($, on) => {
   blits.length = 0
   refuseBlits = true
   const clock = world(on)
@@ -978,7 +978,7 @@ test('the band clock moves with no pane mounted', async ($, on) => {
   refuseBlits = false
 })
 
-test('a child agent sits indented under its parent in the band', async ($, on) => {
+test('a child agent sits indented under its parent in the band', { options: { bandStyle: 'line' } }, async ($, on) => {
   world(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await $.agent.spawn({ prompt: 'x', description: 'Parent', subagentType: 'Plan' })
@@ -987,4 +987,75 @@ test('a child agent sits indented under its parent in the band', async ($, on) =
   expect((await ui.find({ type: 'Button', key: 'band:a2' }))?.text).toContain('└')
   expect((await ui.find({ type: 'Button', key: 'band:a1' }))?.text).not.toContain('└')
   await ui.unmount()
+})
+
+test('strip: a running subagent is a card with a small crab, its role, title, action and context', async ($, on) => {
+  const opened: string[] = []
+  world(on, opened)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Scan the kit', subagentType: 'Explore' })
+  await $.tool.call({ tool: 'Read', file_path: '/p/hooks/register.tsx', agentId: 'a1' })
+  expect(opened).toEqual([])
+  for (const surface of surfaces) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const head = (await ui.find({ type: 'Button', key: 'band:a1' }))?.text ?? ''
+    expect(head).toContain('EXPLORE')
+    expect(head).toContain('Scan the kit')
+    expect(await ui.find({ type: 'Text', text: /↳ Read register\.tsx/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /ctx/ })).toBeDefined()
+    expect(await ui.find(surface === 'terminal' ? { type: 'Raster', key: 'art:band:a1' } : { type: 'Svg' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('strip: no card while nothing runs, and the card goes when the agent ends', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  let ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await ui.unmount()
+  await $.agent.spawn({ prompt: 'x', description: 'Short', subagentType: 'Plan' })
+  await $.turn.complete({ turnId: 't', answer: 'ok', durationMs: 5, isAborted: false, agentId: 'a1', reason: 'answer' })
+  ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  expect(await ui.find({ type: 'Raster' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('strip: the width decides how many cards fit and the rest count as +N', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  for (let i = 0; i < 6; i++) await $.agent.spawn({ prompt: 'x', description: `Job ${i}`, subagentType: 'Explore' })
+  const count = async (columns: number) => {
+    const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: columns }, surface: 'terminal' })
+    let n = 0
+    for (let i = 1; i <= 6; i++) if (await ui.find({ type: 'Button', key: `band:a${i}` })) n++
+    const more = await ui.find({ type: 'Text', text: /^\+\d+$/ })
+    await ui.unmount()
+    return { n, more: more !== undefined }
+  }
+  expect(await count(100)).toEqual({ n: 3, more: true })
+  expect(await count(150)).toEqual({ n: 4, more: true })
+  expect(await count(40)).toEqual({ n: 1, more: true })
+})
+
+test('strip: a card is never narrower than its text needs, however many agents run', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Only', subagentType: 'Plan' })
+  const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 20 }, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'band:a1' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the band crab is seven columns by three rows, whole, painted, and moves while it runs', () => {
+  const s = miniSprite('Explore', 'run', 0)
+  expect([s.columns, s.rows]).toEqual([MINI_COLUMNS, MINI_ROWS])
+  expect([MINI_COLUMNS, MINI_ROWS]).toEqual([7, 3])
+  const c = cells(s.cells)
+  expect(c.length).toBe(7 * 3 * 3)
+  let painted = 0
+  for (let i = 0; i < c.length; i += 3) if (c[i] !== 0x20) painted++
+  expect(painted).toBeGreaterThan(4)
+  expect(miniSprite('Explore', 'run', 1000).cells === miniSprite('Explore', 'run', 0).cells && miniSprite('Explore', 'run', 2000).cells === s.cells).toBe(false)
 })

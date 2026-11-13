@@ -3,7 +3,7 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import { UNSAFE, describeCall, fmtCost, meter, parsePrices, priceFor, resultLine, roleColor, roleLabel, shortModel, stepCost } from '../lib/describe'
 import type { Price, PriceTable } from '../lib/describe'
-import { COLUMNS, ROWS, SVG_HEIGHT, SVG_WIDTH, sprite, svgSprite } from '../lib/sprites'
+import { COLUMNS, MINI_COLUMNS, MINI_ROWS, MINI_SVG_HEIGHT, MINI_SVG_WIDTH, ROWS, SVG_HEIGHT, SVG_WIDTH, miniSprite, sprite, svgSprite } from '../lib/sprites'
 import { bandRows } from '../lib/band'
 import { layout } from '../lib/tree'
 import type { Row } from '../lib/tree'
@@ -12,6 +12,8 @@ import type { Card, Status } from '../types'
 const PANE = 'crew'
 // The crabs move at 4 frames a second, painted in place; the text and the engine's list are
 // refreshed every 4th frame, once a second.
+// a card of the strip is the small crab plus about twenty columns of text
+const STRIP_CARD = 30
 const FRAME_MS = 250
 const TEXT_EVERY = 4
 
@@ -23,7 +25,7 @@ const loopId = atom({ plugin: 'crew', key: 'loopId' } as const, 0, { shape: 'loo
 // roster (maxCards, clear) takes nothing from it.
 const spent = atom({ plugin: 'crew', key: 'spent' } as const, { sum: 0, partial: false, any: false }, { shape: 'spent-1' })
 
-const cfg = { layout: 'band' as 'band' | 'pane', bandRows: 4, autoOpen: true, autoClose: false, closeAfter: 8, window: 200_000, maxCards: 30, compact: false, group: true, prices: {} as PriceTable, pricesBad: false }
+const cfg = { layout: 'band' as 'band' | 'pane', bandStyle: 'strip' as 'strip' | 'line', bandRows: 4, autoOpen: true, autoClose: false, closeAfter: 8, window: 200_000, maxCards: 30, compact: false, group: true, prices: {} as PriceTable, pricesBad: false }
 
 let ticking = false
 // set by the pane's render: only the terminal has Raster, so every other surface is redrawn whole
@@ -272,6 +274,7 @@ const dropFinished = (all: Record<string, Card>) => {
 
 export const register: Register = (on, options) => {
   cfg.layout = options.layout === 'pane' ? 'pane' : 'band'
+  cfg.bandStyle = options.bandStyle === 'line' ? 'line' : 'strip'
   cfg.bandRows = Math.min(10, Math.max(1, Math.floor(Number(options.bandRows)) || 4))
   cfg.autoOpen = options.autoOpen !== false
   cfg.autoClose = options.autoClose === true
@@ -373,14 +376,72 @@ export const register: Register = (on, options) => {
     return res
   })
 
-  // The band above the prompt: one line per running subagent, nothing at all when none runs.
+  // The band above the prompt: only what runs now, and nothing at all when nothing does.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (cfg.layout !== 'band' || e.props.hasSurvey) return next(e)
     await read($, tick)
-    const { rows, more } = bandRows(await read($, roster), cfg.group, cfg.bandRows)
-    if (rows.length === 0) return next(e)
+    const all = await read($, roster)
+    const columns = Number(e.props.bodyColumns) || 80
     const { Box, Text, Button } = $.ui.resolve(e)
     const now = await $.clock.now()
+
+    // strip: cards side by side, a fixed three rows tall; the width, not the count, decides how many fit
+    if (cfg.bandStyle === 'strip') {
+      const fit = Math.max(1, Math.floor((columns + 1) / (STRIP_CARD + 1)))
+      const { rows, more } = bandRows(all, cfg.group, Math.min(cfg.bandRows, fit))
+      if (rows.length === 0) return next(e)
+      const room = columns - (more > 0 ? String(more).length + 3 : 0)
+      const cardW = Math.max(STRIP_CARD, Math.floor((room - (rows.length - 1)) / rows.length))
+      const textW = cardW - MINI_COLUMNS - 1
+      return (
+        <Box flexDirection="row" gap={1}>
+          {rows.map(({ card: c, depth }) => {
+            const pct = ctxPercent(c.ctx, cfg.window)
+            const hot = pct >= 90 ? 'error' : pct >= 70 ? 'warning' : undefined
+            const gauge = meter(pct)
+            const type = c.type || 'agent'
+            const mascot =
+              e.surface === 'terminal' ? (
+                (() => {
+                  const { Raster } = $.ui.resolve(e)
+                  const art = miniSprite(type, 'run', now - c.startedAt)
+                  return <Raster key={`art:band:${c.id}`} columns={art.columns} rows={art.rows} cells={art.cells} />
+                })()
+              ) : (
+                (() => {
+                  const { Svg } = $.ui.resolve(e)
+                  return <Svg key={`art:band:${c.id}`} source={svgSprite(type, 'run', now - c.startedAt, 5)} alt={`${type} crab, running`} width={MINI_SVG_WIDTH} height={MINI_SVG_HEIGHT} />
+                })()
+              )
+            return (
+              <Box key={`card:${c.id}`} flexDirection="row" gap={1} width={cardW}>
+                {mascot}
+                <Box flexDirection="column" justifyContent="center" height={MINI_ROWS} width={textW}>
+                  <Button key={`band:${c.id}`} plain onPress={() => $.ui.view({ agentId: c.id })}>
+                    {depth > 0 ? <Text dimColor>└ </Text> : undefined}
+                    <Text bold color="#14161a" backgroundColor={roleColor(type)}> {roleLabel(type)} </Text>
+                    <Text bold wrap="truncate-end"> {c.title || c.id.slice(0, 8)}</Text>
+                  </Button>
+                  <Text color="suggestion" wrap="truncate-end">{c.doing ? `↳ ${c.doing}` : '↳ starting…'}</Text>
+                  <Text dimColor wrap="truncate-end">
+                    ctx <Text color={hot}>{'▰'.repeat(gauge.full)}{'▱'.repeat(gauge.empty)} {pct}%</Text>
+                  </Text>
+                </Box>
+              </Box>
+            )
+          })}
+          {more > 0 ? (
+            <Box height={MINI_ROWS} justifyContent="center">
+              <Text dimColor>+{more}</Text>
+            </Box>
+          ) : undefined}
+        </Box>
+      )
+    }
+
+    // line: one text line per running agent
+    const { rows, more } = bandRows(all, cfg.group, cfg.bandRows)
+    if (rows.length === 0) return next(e)
     return (
       <Box flexDirection="column">
         {rows.map(({ card: c, depth }) => {
