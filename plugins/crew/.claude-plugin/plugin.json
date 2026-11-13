@@ -1,23 +1,41 @@
 {
   "name": "crew",
-  "version": "0.5.0",
-  "description": "Subagent panel for Claude Code: one card per agent with a pixel-art mascot, model, effort, context and time",
+  "version": "0.6.0",
+  "description": "Subagent view for Claude Code: a one-line-per-agent band above the prompt that shows only while subagents run, or a pane with one card per agent, a pixel-art mascot, model, effort, context and time",
   "types": "./types/index.d.ts",
   "author": {
     "name": "Alfafis"
   },
   "license": "MIT",
   "userConfig": {
+    "layout": {
+      "type": "string",
+      "title": "Layout",
+      "description": "band: one line per running subagent above the prompt, hidden when none runs. pane: the side pane with a card and a mascot per agent. /crew opens the pane by hand in either layout.",
+      "default": "band",
+      "options": [
+        "band",
+        "pane"
+      ]
+    },
+    "bandRows": {
+      "type": "number",
+      "title": "Most band lines",
+      "description": "Band layout: how many running agents get a line; the rest show as '+N more'.",
+      "default": 4,
+      "min": 1,
+      "max": 10
+    },
     "autoOpen": {
       "type": "boolean",
       "title": "Open on first subagent",
-      "description": "Open the Crew pane the first time a subagent starts in a session. /crew opens and closes it by hand either way.",
+      "description": "Pane layout: open the Crew pane the first time a subagent starts in a session. /crew opens and closes it by hand either way.",
       "default": true
     },
     "autoClose": {
       "type": "boolean",
       "title": "Close when the subagents end",
-      "description": "Close the pane a few seconds after the last running subagent ends, and open it again at the next one. A pane opened with /crew stays until /crew close. Off: the pane stays open once it opens.",
+      "description": "Pane layout: close the pane a few seconds after the last running subagent ends, and open it again at the next one. A pane opened with /crew stays until /crew close. Off: the pane stays open once it opens.",
       "default": false
     },
     "autoCloseSeconds": {

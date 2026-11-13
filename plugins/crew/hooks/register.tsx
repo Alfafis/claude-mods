@@ -4,6 +4,7 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 import { UNSAFE, describeCall, fmtCost, meter, parsePrices, priceFor, resultLine, roleColor, roleLabel, shortModel, stepCost } from '../lib/describe'
 import type { Price, PriceTable } from '../lib/describe'
 import { COLUMNS, ROWS, SVG_HEIGHT, SVG_WIDTH, sprite, svgSprite } from '../lib/sprites'
+import { bandRows } from '../lib/band'
 import { layout } from '../lib/tree'
 import type { Row } from '../lib/tree'
 import type { Card, Status } from '../types'
@@ -22,7 +23,7 @@ const loopId = atom({ plugin: 'crew', key: 'loopId' } as const, 0, { shape: 'loo
 // roster (maxCards, clear) takes nothing from it.
 const spent = atom({ plugin: 'crew', key: 'spent' } as const, { sum: 0, partial: false, any: false }, { shape: 'spent-1' })
 
-const cfg = { autoOpen: true, autoClose: false, closeAfter: 8, window: 200_000, maxCards: 30, compact: false, group: true, prices: {} as PriceTable, pricesBad: false }
+const cfg = { layout: 'band' as 'band' | 'pane', bandRows: 4, autoOpen: true, autoClose: false, closeAfter: 8, window: 200_000, maxCards: 30, compact: false, group: true, prices: {} as PriceTable, pricesBad: false }
 
 let ticking = false
 // set by the pane's render: only the terminal has Raster, so every other surface is redrawn whole
@@ -228,6 +229,8 @@ async function pulse($: EngineInterface): Promise<void> {
           }),
         )
         seen = done.some(r => !r.deny)
+        // the band draws no crab: it only needs its clock to move once a second
+        if (!seen && cfg.layout === 'band') await update($, tick, k => k + 1)
       }
       await $.clock.after(seen ? FRAME_MS : 1000, () => void step())
     } catch {
@@ -268,6 +271,8 @@ const dropFinished = (all: Record<string, Card>) => {
 }
 
 export const register: Register = (on, options) => {
+  cfg.layout = options.layout === 'pane' ? 'pane' : 'band'
+  cfg.bandRows = Math.min(10, Math.max(1, Math.floor(Number(options.bandRows)) || 4))
   cfg.autoOpen = options.autoOpen !== false
   cfg.autoClose = options.autoClose === true
   cfg.closeAfter = Math.min(300, Math.max(2, Number(options.autoCloseSeconds) || 8))
@@ -312,7 +317,7 @@ export const register: Register = (on, options) => {
         await patch($, id, c => ({ ...c, title: clean(e.description), type: clean(e.subagentType), model: clean(res.model ?? ''), status: 'running', startedAt: now, parentId: e.parentAgentId ?? c.parentId }))
         closing?.cancel()
         closing = undefined
-        if (cfg.autoOpen && !opened) await open($)
+        if (cfg.layout === 'pane' && cfg.autoOpen && !opened) await open($)
         void pulse($)
       }
     } catch {
@@ -366,6 +371,41 @@ export const register: Register = (on, options) => {
       // bookkeeping only
     }
     return res
+  })
+
+  // The band above the prompt: one line per running subagent, nothing at all when none runs.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (cfg.layout !== 'band' || e.props.hasSurvey) return next(e)
+    await read($, tick)
+    const { rows, more } = bandRows(await read($, roster), cfg.group, cfg.bandRows)
+    if (rows.length === 0) return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const now = await $.clock.now()
+    return (
+      <Box flexDirection="column">
+        {rows.map(({ card: c, depth }) => {
+          const pct = ctxPercent(c.ctx, cfg.window)
+          const hot = pct >= 90 ? 'error' : pct >= 70 ? 'warning' : undefined
+          // the cut falls on the tail, so what changes most (what it is doing) is what goes first
+          return (
+            <Button key={`band:${c.id}`} plain onPress={() => $.ui.view({ agentId: c.id })}>
+              <Text wrap="truncate-end">
+                {depth > 0 ? <Text dimColor>{'  '.repeat(depth - 1)}└ </Text> : undefined}
+                <Text bold color="suggestion">● </Text>
+                <Text bold color="#14161a" backgroundColor={roleColor(c.type || 'agent')}> {roleLabel(c.type || 'agent')} </Text>
+                <Text bold> {c.title || c.id.slice(0, 8)}</Text>
+                <Text dimColor> · </Text>
+                <Text bold>{fmtTime(now - c.startedAt)}</Text>
+                <Text dimColor> · ctx </Text>
+                <Text color={hot} dimColor={hot === undefined}>{pct}%</Text>
+                <Text dimColor>{c.doing ? ` · ↳ ${c.doing}` : ' · ↳ starting…'}</Text>
+              </Text>
+            </Button>
+          )
+        })}
+        {more > 0 ? <Text dimColor>{`+${more} more · /crew`}</Text> : undefined}
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

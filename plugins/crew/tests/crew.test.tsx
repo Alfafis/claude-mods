@@ -139,7 +139,7 @@ test('trim drops the oldest finished cards and never a running one', () => {
   expect(out.f1).toBeUndefined()
 })
 
-test('the first subagent opens the pane once and its card shows up', async ($, on) => {
+test('pane layout: the first subagent opens the pane once and its card shows up', { options: { layout: 'pane' } }, async ($, on) => {
   const opened: string[] = []
   world(on, opened)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
@@ -779,7 +779,7 @@ test('the vector crab is a valid SVG with the crab painted in, whatever the mood
 const finish = ($: { turn: { complete: (e: never) => Promise<unknown> } }, id: string) =>
   $.turn.complete({ turnId: `t-${id}`, answer: 'ok', durationMs: 1, isAborted: false, agentId: id, reason: 'answer' } as never)
 
-test('autoClose closes the pane a wait after the last subagent ends, and a new one reopens it', { options: { autoClose: true, autoCloseSeconds: 5 } }, async ($, on) => {
+test('autoClose closes the pane a wait after the last subagent ends, and a new one reopens it', { options: { layout: 'pane', autoClose: true, autoCloseSeconds: 5 } }, async ($, on) => {
   closed.length = 0
   const opened: string[] = []
   const clock = world(on, opened)
@@ -801,7 +801,7 @@ test('autoClose closes the pane a wait after the last subagent ends, and a new o
   expect(opened).toEqual(['crew', 'crew'])
 })
 
-test('a subagent that starts inside the wait keeps the pane open', { options: { autoClose: true, autoCloseSeconds: 5 } }, async ($, on) => {
+test('a subagent that starts inside the wait keeps the pane open', { options: { layout: 'pane', autoClose: true, autoCloseSeconds: 5 } }, async ($, on) => {
   closed.length = 0
   const clock = world(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
@@ -819,7 +819,7 @@ test('a subagent that starts inside the wait keeps the pane open', { options: { 
   expect(closed.length - base).toBe(1)
 })
 
-test('a pane opened with /crew is not closed by autoClose', { options: { autoClose: true, autoCloseSeconds: 5 } }, async ($, on) => {
+test('a pane opened with /crew is not closed by autoClose', { options: { layout: 'pane', autoClose: true, autoCloseSeconds: 5 } }, async ($, on) => {
   closed.length = 0
   const clock = world(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
@@ -848,4 +848,143 @@ test('a session start with autoClose closes a leftover pane when nothing runs', 
   world(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   expect(closed).toEqual(['crew'])
+})
+
+const BAND = {
+  plugin: 'crew',
+  component: 'AbovePrompt',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+} as const
+
+const surfaces = ['terminal', 'desktop', 'mobile'] as const
+
+test('the band shows nothing while no subagent runs', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  for (const surface of surfaces) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Button' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('a running subagent gets one line with its role, title, time, context and what it does', async ($, on) => {
+  const opened: string[] = []
+  world(on, opened)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Scan the kit', subagentType: 'Explore' })
+  await $.tool.call({ tool: 'Read', file_path: '/p/hooks/register.tsx', agentId: 'a1' })
+  // the band is the default: no pane is opened for it
+  expect(opened).toEqual([])
+  for (const surface of surfaces) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const line = (await ui.find({ type: 'Button', key: 'band:a1' }))?.text ?? ''
+    expect(line).toContain('EXPLORE')
+    expect(line).toContain('Scan the kit')
+    expect(line).toContain('0:00')
+    expect(line).toContain('ctx 0%')
+    expect(line).toContain('↳ Read register.tsx')
+    await ui.unmount()
+  }
+})
+
+test('the line goes when the subagent ends, and the band is empty again', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Short job', subagentType: 'Plan' })
+  let ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'band:a1' })).toBeDefined()
+  await ui.unmount()
+  await $.turn.complete({ turnId: 't', answer: 'done', durationMs: 5, isAborted: false, agentId: 'a1', reason: 'answer' })
+  ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('only running agents show; one that ended stays out while another works', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'First', subagentType: 'Plan' })
+  await $.agent.spawn({ prompt: 'y', description: 'Second', subagentType: 'Explore' })
+  await $.turn.complete({ turnId: 't', answer: 'ok', durationMs: 5, isAborted: false, agentId: 'a1', reason: 'answer' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'band:a1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'band:a2' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('bandRows cuts at the limit and counts the rest', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  for (let i = 0; i < 6; i++) await $.agent.spawn({ prompt: 'x', description: `Job ${i}`, subagentType: 'Explore' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  let lines = 0
+  for (let i = 1; i <= 6; i++) if (await ui.find({ type: 'Button', key: `band:a${i}` })) lines++
+  expect(lines).toBe(4)
+  expect(await ui.find({ type: 'Text', text: /\+2 more/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('bandRows is configurable', { options: { bandRows: 1 } }, async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'A', subagentType: 'Plan' })
+  await $.agent.spawn({ prompt: 'y', description: 'B', subagentType: 'Plan' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /\+1 more/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a survey holds the band: the crew line yields to it', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Busy', subagentType: 'Plan' })
+  const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, hasSurvey: true }, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('layout pane draws no band and opens the pane on the first subagent', { options: { layout: 'pane' } }, async ($, on) => {
+  const opened: string[] = []
+  world(on, opened)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Busy', subagentType: 'Plan' })
+  expect(opened).toEqual(['crew'])
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('in the band layout /crew still opens the pane by hand', async ($, on) => {
+  const opened: string[] = []
+  world(on, opened)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Busy', subagentType: 'Plan' })
+  expect(opened).toEqual([])
+  await $.command.run({ command: 'crew', args: '' })
+  expect(opened).toEqual(['crew'])
+})
+
+test('the band clock moves with no pane mounted', async ($, on) => {
+  blits.length = 0
+  refuseBlits = true
+  const clock = world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Slow job', subagentType: 'Plan' })
+  await clock.advance(3000)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Button', key: 'band:a1' }))?.text).toContain('0:03')
+  await ui.unmount()
+  refuseBlits = false
+})
+
+test('a child agent sits indented under its parent in the band', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'Parent', subagentType: 'Plan' })
+  await $.agent.spawn({ prompt: 'y', description: 'Child', subagentType: 'Explore', parentAgentId: 'a1' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Button', key: 'band:a2' }))?.text).toContain('└')
+  expect((await ui.find({ type: 'Button', key: 'band:a1' }))?.text).not.toContain('└')
+  await ui.unmount()
 })
